@@ -1,0 +1,175 @@
+diff --git a/docker-entrypoint.sh b/docker-entrypoint.sh
+index 48a6f73df..efa32a541 100644
+--- a/docker-entrypoint.sh
++++ b/docker-entrypoint.sh
+@@ -512,6 +512,65 @@ if [ -n "$GITHUB_WEB_URL" ]; then
+     esac
+     if [ "$GITHUB_HOST_BARE" = "www.github.com" ]; then GITHUB_HOST_BARE="github.com"; fi
+ fi
++# ─── Commit identity: one default, one override per forge ────────────────────
++# WHOSE NAME GOES ON A COMMIT IS A PROPERTY OF THE REPOSITORY, NOT OF THE POD.
++# A deployment whose agents touch a personal GitHub repo AND a company GitLab
++# repo has to produce a different author for each, and one pod can hold both
++# checkouts at the same time — so git decides, per repository, from the remote
++# URL. That is the mechanism a workstation uses (`includeIf "gitdir:~/work/"` in
++# ~/.config/git/config); the condition is the URL here because a clone path is a
++# deployment's choice and moves.
++#
++# GitHub is the DEFAULT; every other configured forge overrides it for its own
++# host. GIT_AUTHOR_*/GIT_COMMITTER_* are deliberately NOT exported: an
++# environment identity outranks every gitconfig, so exporting one freezes the
++# whole pod on a single account and puts the overrides below out of reach.
++SWARM_GIT_DEFAULT_NAME="${GITHUB_NAME:-Worker Agent}"
++SWARM_GIT_DEFAULT_EMAIL="${GITHUB_EMAIL:-worker-agent@desplega.ai}"
++
++# Includes from an earlier boot are dropped first: a restarted container keeps
++# its filesystem, and a forge that is no longer configured has to stop applying
++# its identity. A missing fragment is a fatal git error, so the include goes
++# before the file it names.
++for stale_include in $(git config --global --get-regexp '^includeif\.hasconfig:remote\.\*\.url:' 2>/dev/null | awk '{print $1}' || true); do
++    git config --global --unset-all "$stale_include" || true
++done
++rm -f "$HOME"/.gitconfig.forge-*
++
++git config --global user.name "$SWARM_GIT_DEFAULT_NAME"
++git config --global user.email "$SWARM_GIT_DEFAULT_EMAIL"
++echo "Git identity: ${SWARM_GIT_DEFAULT_NAME} <${SWARM_GIT_DEFAULT_EMAIL}> (default for every host)"
++
++# swarm_git_identity <forge> <name> <email> <remote-url-glob>...
++#   Names a fragment after the forge and includes it for every glob given. A
++#   forge that resolves to the default identity writes nothing — `[user]` above
++#   already covers it. Conditions are matched against the URL the clone actually
++#   has (`git help config`, `includeIf.hasconfig:remote.*.url`, git >= 2.36; the
++#   worker image ships 2.43), so one forge needs one glob per URL FORM: a repo
++#   cloned over https, over `ssh://` and in scp-like `git@host:group/repo.git`
++#   syntax has three different strings. In git's wildmatch `*` does not cross
++#   `/` — `/**` is the form that reaches every depth below a host.
++#   A repo-local `user.email` still wins over this file, exactly as it does on a
++#   workstation, and that is deliberate: `git -c user.email=... commit` in a
++#   project's own tooling has to keep working.
++swarm_git_identity() {
++    local forge="$1" name="$2" email="$3"
++    shift 3
++    if [ "$name" = "$SWARM_GIT_DEFAULT_NAME" ] && [ "$email" = "$SWARM_GIT_DEFAULT_EMAIL" ]; then
++        return 0
++    fi
++    local fragment="$HOME/.gitconfig.forge-$forge" glob
++    {
++        echo "[user]"
++        printf '\tname = %s\n\temail = %s\n' "$name" "$email"
++    } > "$fragment"
++    chmod 644 "$fragment"
++    for glob in "$@"; do
++        git config --global --add "includeIf.hasconfig:remote.*.url:$glob.path" "$fragment"
++    done
++    echo "Git identity: $name <$email> for $*"
++}
++
+ # GitHub App worker auth: when the API mints installation tokens (GITHUB_APP_ID,
+ # GITHUB_APP_PRIVATE_KEY and GITHUB_APP_INSTALLATION_ID on the API), git and gh
+ # fetch them through swarm-github-token, which falls back to GITHUB_TOKEN. The
+@@ -574,21 +633,10 @@ if [ -n "$GITHUB_TOKEN" ] || [ -n "$GITHUB_APP_AUTH" ]; then
+         echo "GitHub App worker auth configured (installation tokens from the swarm API, GITHUB_TOKEN fallback)"
+     fi
+ 
+-    # Set git user config for commits (use env vars or defaults)
+-    GIT_EMAIL="${GITHUB_EMAIL:-worker-agent@desplega.ai}"
+-    GIT_NAME="${GITHUB_NAME:-Worker Agent}"
+-    git config --global user.email "$GIT_EMAIL"
+-    git config --global user.name "$GIT_NAME"
+-
+-    # Pin the identity at the environment level so repo-local config and
+-    # session-level `git config` writes cannot change commit identity.
+-    export GIT_AUTHOR_NAME="$GIT_NAME"
+-    export GIT_AUTHOR_EMAIL="$GIT_EMAIL"
+-    export GIT_COMMITTER_NAME="$GIT_NAME"
+-    export GIT_COMMITTER_EMAIL="$GIT_EMAIL"
+-
++    # The commit identity is the pod default set above (GitHub is the default
++    # forge), and any other forge that is configured adds its own override.
++    # Nothing is exported here on purpose — see "Commit identity" above.
+     echo "GitHub authentication configured successfully"
+-    echo "Git user: $GIT_NAME <$GIT_EMAIL>"
+ else
+     echo "WARNING: GITHUB_TOKEN not set - GitHub git push operations will fail"
+ fi
+@@ -617,18 +665,16 @@ elif [ -n "$GITLAB_TOKEN" ]; then
+     git config --global --replace-all "credential.${GITLAB_HOST%/}.helper" \
+         '!f() { test "$1" = get || exit 0; echo username=oauth2; echo "password=${GITLAB_TOKEN}"; }; f'
+ 
+-    # Set git user config for GitLab commits (use GitLab-specific env vars or fall back to GitHub ones)
+-    GITLAB_GIT_EMAIL="${GITLAB_EMAIL:-${GITHUB_EMAIL:-worker-agent@desplega.ai}}"
+-    GITLAB_GIT_NAME="${GITLAB_NAME:-${GITHUB_NAME:-Worker Agent}}"
+-    # Only override git config if GitHub didn't set it already
+-    if [ -z "$GITHUB_TOKEN" ] && [ -z "${GITHUB_APP_AUTH:-}" ]; then
+-        git config --global user.email "$GITLAB_GIT_EMAIL"
+-        git config --global user.name "$GITLAB_GIT_NAME"
+-        export GIT_AUTHOR_NAME="$GITLAB_GIT_NAME"
+-        export GIT_AUTHOR_EMAIL="$GITLAB_GIT_EMAIL"
+-        export GIT_COMMITTER_NAME="$GITLAB_GIT_NAME"
+-        export GIT_COMMITTER_EMAIL="$GITLAB_GIT_EMAIL"
+-    fi
++    # Commits in a repository of THIS host carry the GitLab account. Not
++    # "only if GitHub did not configure one": a pod that serves both a personal
++    # GitHub repo and a work GitLab repo needs both identities at once, and the
++    # repository being committed to is what picks one.
++    GITLAB_GIT_EMAIL="${GITLAB_EMAIL:-$SWARM_GIT_DEFAULT_EMAIL}"
++    GITLAB_GIT_NAME="${GITLAB_NAME:-$SWARM_GIT_DEFAULT_NAME}"
++    swarm_git_identity gitlab "$GITLAB_GIT_NAME" "$GITLAB_GIT_EMAIL" \
++        "${GITLAB_HOST%/}/**" \
++        "ssh://git@${GITLAB_HOST_BARE}/**" \
++        "git@${GITLAB_HOST_BARE}:**/**"
+ 
+     echo "GitLab authentication configured successfully (host: $GITLAB_HOST_BARE)"
+ else
+@@ -665,18 +711,13 @@ elif [ -n "$AZURE_DEVOPS_TOKEN" ]; then
+         echo "WARNING: az is not installed (slim image?) - git access to Azure Repos works, az repos does not"
+     fi
+ 
+-    # Set git user config for Azure DevOps commits (fall back like GitLab does)
+-    AZDO_GIT_EMAIL="${AZURE_DEVOPS_EMAIL:-${GITHUB_EMAIL:-worker-agent@desplega.ai}}"
+-    AZDO_GIT_NAME="${AZURE_DEVOPS_NAME:-${GITHUB_NAME:-Worker Agent}}"
+-    # Only override git config if GitHub/GitLab didn't set it already
+-    if [ -z "$GITHUB_TOKEN" ] && [ -z "${GITHUB_APP_AUTH:-}" ] && [ -z "$GITLAB_TOKEN" ]; then
+-        git config --global user.email "$AZDO_GIT_EMAIL"
+-        git config --global user.name "$AZDO_GIT_NAME"
+-        export GIT_AUTHOR_NAME="$AZDO_GIT_NAME"
+-        export GIT_AUTHOR_EMAIL="$AZDO_GIT_EMAIL"
+-        export GIT_COMMITTER_NAME="$AZDO_GIT_NAME"
+-        export GIT_COMMITTER_EMAIL="$AZDO_GIT_EMAIL"
+-    fi
++    # Same rule as GitLab: the host decides, not the order of these blocks.
++    AZDO_GIT_EMAIL="${AZURE_DEVOPS_EMAIL:-$SWARM_GIT_DEFAULT_EMAIL}"
++    AZDO_GIT_NAME="${AZURE_DEVOPS_NAME:-$SWARM_GIT_DEFAULT_NAME}"
++    swarm_git_identity azure-devops "$AZDO_GIT_NAME" "$AZDO_GIT_EMAIL" \
++        "https://dev.azure.com/**" \
++        "https://*.visualstudio.com/**" \
++        "git@ssh.dev.azure.com:**/**"
+ 
+     echo "Azure DevOps authentication configured successfully (org: ${AZURE_DEVOPS_ORG_URL:-unset})"
+ else
+@@ -699,18 +740,12 @@ elif [ -n "$BITBUCKET_TOKEN" ]; then
+     git config --global "credential.https://bitbucket.org.helper" \
+         '!f() { test "$1" = get || exit 0; echo username=x-token-auth; echo "password=${BITBUCKET_TOKEN}"; }; f'
+ 
+-    # Set git user config for Bitbucket commits (fall back like GitLab does)
+-    BITBUCKET_GIT_EMAIL="${BITBUCKET_EMAIL:-${GITHUB_EMAIL:-worker-agent@desplega.ai}}"
+-    BITBUCKET_GIT_NAME="${BITBUCKET_NAME:-${GITHUB_NAME:-Worker Agent}}"
+-    # Only override git config if GitHub/GitLab/Azure DevOps didn't set it already
+-    if [ -z "$GITHUB_TOKEN" ] && [ -z "${GITHUB_APP_AUTH:-}" ] && [ -z "$GITLAB_TOKEN" ] && [ -z "$AZURE_DEVOPS_TOKEN" ]; then
+-        git config --global user.email "$BITBUCKET_GIT_EMAIL"
+-        git config --global user.name "$BITBUCKET_GIT_NAME"
+-        export GIT_AUTHOR_NAME="$BITBUCKET_GIT_NAME"
+-        export GIT_AUTHOR_EMAIL="$BITBUCKET_GIT_EMAIL"
+-        export GIT_COMMITTER_NAME="$BITBUCKET_GIT_NAME"
+-        export GIT_COMMITTER_EMAIL="$BITBUCKET_GIT_EMAIL"
+-    fi
++    # Same rule as GitLab: the host decides, not the order of these blocks.
++    BITBUCKET_GIT_EMAIL="${BITBUCKET_EMAIL:-$SWARM_GIT_DEFAULT_EMAIL}"
++    BITBUCKET_GIT_NAME="${BITBUCKET_NAME:-$SWARM_GIT_DEFAULT_NAME}"
++    swarm_git_identity bitbucket "$BITBUCKET_GIT_NAME" "$BITBUCKET_GIT_EMAIL" \
++        "https://bitbucket.org/**" \
++        "git@bitbucket.org:**/**"
+ 
+     echo "Bitbucket authentication configured successfully (host: bitbucket.org)"
+ else
