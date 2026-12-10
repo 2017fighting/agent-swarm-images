@@ -52,7 +52,10 @@ never reach a pool, and "the build refused" is the cheapest way to say so.
 
 Push to `main` (or `workflow_dispatch`) → `.github/workflows/publish.yml` reads the base tag
 out of the Dockerfile, sets `v<base>-r<run number>`, refuses to overwrite an existing tag,
-and pushes `linux/amd64` only (all three nodes are Talos `metal-amd64`).
+and pushes `linux/amd64` only (all three nodes are Talos `metal-amd64`). The trigger's path
+filter names every build input — `Dockerfile`, `patches/**`, the workflow itself — because an
+input left off that list is a change that merges green and publishes nothing (2026-12-10: the
+trailing-slash fix to `patches/0001` did exactly that).
 
 **`-rN` is immutable.** It is `github.run_number`, so it never repeats in this repository,
 and the guard step fails the run rather than overwrite. A republished tag would leave two
