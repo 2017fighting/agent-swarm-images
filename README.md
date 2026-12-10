@@ -39,6 +39,13 @@ and pushes `linux/amd64` only (all three nodes are Talos `metal-amd64`).
 and the guard step fails the run rather than overwrite. A republished tag would leave two
 nodes running different bytes under `pullPolicy: IfNotPresent`, which never re-pulls.
 
+Because `N` is the RUN number and not a rebuild counter of one base tag, a push that does not
+touch the image still spends one: merging the `actions/checkout` bump (2026-12-10) published
+`v2.17.4-r2` beside the identical `v2.17.4-r1`. Those stray tags are harmless (nothing
+deploys them, and they are monotonic), but they are why `-rN` should be read as "the Nth
+build", not "rebuild N of this base" — which is also what `home-ops`' `-rN` versioning rule
+compares.
+
 The workflow prints the tag it published in the job summary. That string is what goes into:
 
 ```yaml
