@@ -39,7 +39,7 @@ RUN curl -fsSL -o /tmp/mise \
 
 # --- uv: the python resolver/installer; `.python-version` + `pyproject.toml` are its inputs ---
 # renovate: datasource=github-releases depName=astral-sh/uv
-ARG UV_VERSION=0.13.13
+ARG UV_VERSION=0.13.14
 ARG UV_SHA256=926d1122d4033fc7ff0d710d65430d98fdb2fad1fd527ee7fb78ad244910a271
 RUN curl -fsSL -o /tmp/uv.tar.gz \
       "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-musl.tar.gz" \
