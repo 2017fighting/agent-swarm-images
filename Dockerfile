@@ -98,7 +98,7 @@ RUN curl -fsSL -o /tmp/yq \
     && install -m 0755 /tmp/yq /usr/local/bin/yq \
     && rm /tmp/yq
 
-# --- kubectl: the clients move here from home-ops' initContainer (ADR-0069 amending ADR-0067) ---
+# --- kubectl: the clients move here from home-ops' initContainer (ADR-0070 amending ADR-0067) ---
 # `COPY --from` an image, not a download: `alpine/k8s` is the one source home-ops already
 # trusted for this binary, its tag IS the cluster's SERVER minor, and copying at build time
 # removes both a 322MB image pull per node and an initContainer + emptyDir from every pool
@@ -115,6 +115,30 @@ RUN set -eux; \
     for tool in mise uv uvx direnv fd rg yq kubectl; do command -v "$tool"; done; \
     kubectl version --client; \
     mise --version; uv --version; direnv version; fd --version; rg --version | head -n1; yq --version
+
+# --- commit identity, per forge (ADR-0071 in home-ops) -----------------------
+# WHY A PATCH AND NOT A COPY: `/docker-entrypoint.sh` is upstream's file, ~1250 lines, and
+# almost none of it is ours. A COPY would freeze it at the pinned base tag and silently drop
+# every entrypoint fix a later release ships; a patch fails the BUILD the moment the base
+# moves under it, and that failure is the reminder to re-derive the hunk — which is how the
+# `-rN` bump after an upstream release already works.
+#
+# WHAT IT CHANGES: the entrypoint gave each pod ONE commit identity — the first forge whose
+# credentials it found — and pinned it in `GIT_AUTHOR_*` / `GIT_COMMITTER_*`. A pool that a
+# task points at a personal GitHub repo and a company GitLab repo therefore attributed both
+# to whichever account booted first: the work address on a personal repository, or the
+# reverse. The patch makes the GitHub identity the pod default and gives every other
+# configured forge an `includeIf "hasconfig:remote.*.url:<host>/**"` fragment, so GIT picks
+# the identity per REPOSITORY from its remote URL — the same mechanism a workstation uses
+# with `includeIf "gitdir:~/work/"`, and the only one that can serve both in one pod.
+# The exported pair goes with it: an environment identity outranks every gitconfig, so
+# nothing per-repository can apply while it is set.
+COPY patches/0001-per-forge-git-identity.patch /tmp/
+RUN cd / && git apply --verbose /tmp/0001-per-forge-git-identity.patch \
+    && bash -n /docker-entrypoint.sh \
+    && grep -q '^swarm_git_identity() {' /docker-entrypoint.sh \
+    && ! grep -q 'export GIT_AUTHOR_EMAIL' /docker-entrypoint.sh \
+    && rm /tmp/0001-per-forge-git-identity.patch
 
 # HOME, WORKDIR and USER stay as the base image left them: the entrypoint runs as root
 # (it chowns /workspace, writes /etc/gitconfig and /workspace/.mcp.json), then drops to the

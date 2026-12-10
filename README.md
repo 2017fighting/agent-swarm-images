@@ -5,18 +5,37 @@ pools run. One product: `ghcr.io/2017fighting/agent-swarm-worker`.
 
 The decision this repository implements — why a derived image instead of an injection
 sidecar, why these six tools, why `direnv` is installed but not hooked, why kubectl moved
-here — is **ADR-0069 in [`2017fighting/home-ops`](https://github.com/2017fighting/home-ops)**
-(`docs/adr/0069-pools-run-a-toolbox-image.md`). That ADR is the "why"; this file is the
-operating manual.
+here — is **ADR-0070 in [`2017fighting/home-ops`](https://github.com/2017fighting/home-ops)**
+(`docs/adr/0070-pools-run-a-toolbox-image.md`). That ADR is the "why"; this file is the
+operating manual. The entrypoint patch (below) is **ADR-0071**,
+`docs/adr/0071-the-commit-identity-is-the-repositorys.md`.
 
 ## What it is
 
     ghcr.io/desplega-ai/agent-swarm-worker:<upstream tag>     ← upstream worker-full (Renovate-tracked FROM)
       + mise, uv + uvx, direnv, fd, rg, yq                    ← static release binaries, ARG + SHA-256
       + kubectl                                               ← COPY --from docker.io/alpine/k8s:<cluster minor>
+      + per-forge commit identity                             ← patches/0001, applied to /docker-entrypoint.sh
 
 `worker-full`, not `:slim`: the Playwright Chromium build, `agent-browser`, the build
 toolchain, glab and the postgres/redis servers are what the ux and coder pools use.
+
+## The entrypoint patch
+
+`patches/0001-per-forge-git-identity.patch` rewrites the commit-identity section of
+upstream's `/docker-entrypoint.sh`. Upstream gives a pod one identity — the first forge whose
+credentials it finds — and exports it as `GIT_AUTHOR_*` / `GIT_COMMITTER_*`. This cluster
+runs tasks against a personal GitHub account AND a company GitLab, sometimes in the same pod,
+so the patch makes the GitHub identity the default and gives each other forge an
+`includeIf "hasconfig:remote.*.url:<host>/**"` fragment: git then picks the identity per
+repository from its remote URL, the way `includeIf "gitdir:~/work/"` does on a workstation.
+
+It is a patch rather than a `COPY` of a forked entrypoint on purpose: the file is upstream's,
+and a copy would freeze it at the pinned base and silently drop later entrypoint fixes. The
+build applies it with `git apply` and then asserts the result (`bash -n`, the helper function
+is present, the `GIT_AUTHOR_*` export is gone), so **an upstream release that moves those
+lines fails the build instead of shipping a half-applied identity rule**. Re-derive the hunk
+against the new base when that happens.
 
 ## The two version signals
 
