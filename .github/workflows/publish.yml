@@ -22,8 +22,13 @@ name: publish
 on:
   push:
     branches: [main]
+    # EVERY INPUT TO THE IMAGE, not just the Dockerfile: `patches/` is one. It was not
+    # listed when the first patch landed (2026-12-10), and a patch-only merge then published
+    # nothing at all — the fix sat on `main` and in no image, with a green merge and no red
+    # check anywhere. A build input missing from this list is a silent no-op on deploy.
     paths:
       - Dockerfile
+      - patches/**
       - .github/workflows/publish.yml
   workflow_dispatch:
     inputs:
