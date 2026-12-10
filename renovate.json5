@@ -55,7 +55,12 @@
       // riding a weekly bucket someone merges without reading. (There is exactly one other
       // consumer — home-ops' `workerImage` pin — and it moves by hand or by its own Renovate.)
       description: "tools: one PR per tool, not a weekly bucket",
-      matchManagers: ["customManagers"],
+      // Matched by DATASOURCE, not by manager: a customManager's manager id is `custom.regex`,
+      // and `matchManagers` rejects anything outside its allow-list — the first run answered
+      // this file with "matchManagers had invalid values [\"customManagers\"]" and opened a
+      // config-error issue (2026-12-10). `github-releases` is precise here anyway: it is the
+      // datasource of the six tool pins and of nothing else in this repository.
+      matchDatasources: ["github-releases"],
       groupName: null,
       semanticCommitType: "fix",
       semanticCommitScope: "tool"
