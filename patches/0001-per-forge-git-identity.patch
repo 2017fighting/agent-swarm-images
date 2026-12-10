@@ -1,5 +1,5 @@
 diff --git a/docker-entrypoint.sh b/docker-entrypoint.sh
-index 48a6f73df..efa32a541 100644
+index 48a6f73df..ae3c2d637 100644
 --- a/docker-entrypoint.sh
 +++ b/docker-entrypoint.sh
 @@ -512,6 +512,65 @@ if [ -n "$GITHUB_WEB_URL" ]; then
@@ -93,7 +93,21 @@ index 48a6f73df..efa32a541 100644
  else
      echo "WARNING: GITHUB_TOKEN not set - GitHub git push operations will fail"
  fi
-@@ -617,18 +665,16 @@ elif [ -n "$GITLAB_TOKEN" ]; then
+@@ -605,7 +653,12 @@ elif [ -n "$GITLAB_TOKEN" ]; then
+     # Configure glab CLI with the token
+     GITLAB_HOST="${GITLAB_URL:-https://gitlab.com}"
+     # Strip protocol for glab host config
+-    GITLAB_HOST_BARE=$(echo "$GITLAB_HOST" | sed 's|https\?://||')
++    # Strip the trailing slash with the scheme: `GITLAB_URL` is routinely written
++    # as `https://host/`, and a host that keeps it turns every URL built from this
++    # into `ssh://git@host//path` — a glob that matches nothing (measured: the
++    # two ssh/scp identity includes below were dead until this line stripped it).
++    # `glab auth login --hostname` wants the bare host too.
++    GITLAB_HOST_BARE=$(echo "$GITLAB_HOST" | sed -e 's|https\?://||' -e 's|/$||')
+     echo "$GITLAB_TOKEN" | glab auth login --hostname "$GITLAB_HOST_BARE" --stdin 2>/dev/null || true
+ 
+     # git: glab auth login stores no git credentials, so a plain git clone/push
+@@ -617,18 +670,16 @@ elif [ -n "$GITLAB_TOKEN" ]; then
      git config --global --replace-all "credential.${GITLAB_HOST%/}.helper" \
          '!f() { test "$1" = get || exit 0; echo username=oauth2; echo "password=${GITLAB_TOKEN}"; }; f'
  
@@ -122,7 +136,7 @@ index 48a6f73df..efa32a541 100644
  
      echo "GitLab authentication configured successfully (host: $GITLAB_HOST_BARE)"
  else
-@@ -665,18 +711,13 @@ elif [ -n "$AZURE_DEVOPS_TOKEN" ]; then
+@@ -665,18 +716,13 @@ elif [ -n "$AZURE_DEVOPS_TOKEN" ]; then
          echo "WARNING: az is not installed (slim image?) - git access to Azure Repos works, az repos does not"
      fi
  
@@ -148,7 +162,7 @@ index 48a6f73df..efa32a541 100644
  
      echo "Azure DevOps authentication configured successfully (org: ${AZURE_DEVOPS_ORG_URL:-unset})"
  else
-@@ -699,18 +740,12 @@ elif [ -n "$BITBUCKET_TOKEN" ]; then
+@@ -699,18 +745,12 @@ elif [ -n "$BITBUCKET_TOKEN" ]; then
      git config --global "credential.https://bitbucket.org.helper" \
          '!f() { test "$1" = get || exit 0; echo username=x-token-auth; echo "password=${BITBUCKET_TOKEN}"; }; f'
  
