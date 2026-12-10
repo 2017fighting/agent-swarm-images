@@ -1,0 +1,97 @@
+# Builds and publishes the worker image this cluster's agent-swarm pools run (ADR-0069 in
+# `2017fighting/home-ops`). One image, one tag, one consumer: the `workerImage` pin in
+# `apps/agent-swarm/helmrelease.yaml` there.
+#
+# THE TAG IS DERIVED, NOT TYPED: `v<base tag>-r<run number>`, where the base tag is read
+# from the Dockerfile's `FROM` line. That makes the two version signals separate and both
+# visible — upstream's release is the `FROM`, our rebuild is the `-rN` — which is exactly
+# how `home-ops`'s renovate.json5 parses `ghcr.io/2017fighting/**`
+# (`^v?(major).(minor).(patch)(?:-r(build))?$`). A tag shape outside that regex is a pin
+# no one is told about; the regex is the reason `-rN` exists here at all.
+#
+# `-rN` IS IMMUTABLE. `run_number` is monotonic and never repeats within a repository, and
+# the guard step below refuses to push over an existing tag anyway: a republished tag is
+# the failure mode where two nodes run different bytes under a `pullPolicy: IfNotPresent`
+# that never re-pulls (home-ops' renovate.json5 records the same lesson for `immich`). If a
+# build is wrong, bump something — do not re-push.
+#
+# AMD64 ONLY. All three nodes are Talos `metal-amd64`; `linux/arm64` would need a second
+# SHA-256 per tool in the Dockerfile and buys nothing this cluster pulls.
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .github/workflows/publish.yml
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: "Override the -rN suffix (default: this run's number). Use only to rebuild one base tag that already published."
+        required: false
+        type: string
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE: ghcr.io/2017fighting/agent-swarm-worker
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve tags
+        id: tags
+        run: |
+          set -euo pipefail
+          base=$(grep -E '^FROM ghcr\.io/desplega-ai/agent-swarm-worker:' Dockerfile \
+            | head -n1 | sed 's/.*://' | tr -d '[:space:]')
+          if [ -z "${base}" ]; then
+            echo "::error::no 'FROM ghcr.io/desplega-ai/agent-swarm-worker:<tag>' line in the Dockerfile"
+            exit 1
+          fi
+          rebuild="${{ inputs.rebuild || github.run_number }}"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${base}-r${rebuild}" >> "$GITHUB_OUTPUT"
+          echo "Publishing \`${IMAGE}:v${base}-r${rebuild}\` (upstream base \`${base}\`)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Pin it in home-ops: \`apps/agent-swarm/helmrelease.yaml\` -> \`workerImage.tag\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Fail BEFORE building if the tag exists: an overwritten `-rN` is the one thing this
+      # scheme must never allow (see the header).
+      - name: Refuse to overwrite an existing tag
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "${IMAGE}:${{ steps.tags.outputs.tag }}" >/dev/null 2>&1; then
+            echo "::error::${IMAGE}:${{ steps.tags.outputs.tag }} already exists; -rN is immutable"
+            exit 1
+          fi
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.tags.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.base.name=ghcr.io/desplega-ai/agent-swarm-worker:${{ steps.tags.outputs.base }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

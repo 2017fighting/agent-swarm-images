@@ -1,0 +1,81 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+
+  // This repository's version signals, and the reason it runs Renovate at all (ADR-0069 in
+  // `2017fighting/home-ops`): the pools' image has TWO independent versions and each needs a
+  // channel that says when it changed.
+  //
+  //   1. the BASE image — the built-in `dockerfile` manager reads the `FROM` line, so an
+  //      upstream `agent-swarm-worker` release opens a PR here;
+  //   2. the six TOOLS — the `regex` customManager below reads each `# renovate:` comment and
+  //      the `ARG <NAME>_VERSION=` line under it.
+  //
+  // Neither half can see the other, and neither can see whether the cluster is one minor
+  // behind (`kubectl`) — that coupling lives in home-ops and is MANUAL by design, see the
+  // packageRule at the end. This file is a plain-file Renovate config: the hosted app has to
+  // be installed on this repository (`2017fighting/agent-swarm-images`) as well as on
+  // home-ops, or only half the chain is watched.
+  extends: ["config:recommended", ":dependencyDashboard"],
+
+  timezone: "Asia/Shanghai",
+
+  // Never rewrite a tag to `tag@sha256:`. The published tag IS the release identity here and
+  // home-ops compares it by name; pinning digests would make `-rN` unreadable in a diff.
+  pinDigests: false,
+
+  semanticCommits: "enabled",
+
+  customManagers: [
+    {
+      // The six tool pins. Shape: a `# renovate: datasource=github-releases depName=<owner>/<repo>`
+      // comment, then `ARG <NAME>_VERSION=<bare version>` somewhere below it (the SHA lives on
+      // its own ARG line and is not tracked — Renovate does not compute checksums, so a version
+      // PR arrives with a STALE SHA and must fail the build on `sha256sum -c` until the new one
+      // is pasted in. That is the intended behaviour: the build refuses, it does not publish).
+      //
+      // The versions are stored BARE and upstream's tags disagree about the `v` prefix
+      // (`v2026.12.6`, `0.13.13`, `v2.38.2`, `16.0.0`, …), so `extractVersionTemplate` strips
+      // an optional leading `v` before comparing. Without it, every v-tagged tool would look
+      // permanently out of date.
+      customType: "regex",
+      description: "worker tool pins (# renovate: comment + ARG <NAME>_VERSION)",
+      managerFilePatterns: ["/^Dockerfile$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\nARG [A-Z0-9]+_VERSION=(?<currentValue>\\S+)"
+      ],
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v?(?<version>.+)$"
+    }
+  ],
+
+  packageRules: [
+    {
+      // The base image and the tools are one deployable: a PR that bumps one of them changes
+      // what the pools run only after a rebuild, so both halves get their own PR rather than
+      // riding a weekly bucket someone merges without reading. (There is exactly one other
+      // consumer — home-ops' `workerImage` pin — and it moves by hand or by its own Renovate.)
+      description: "tools: one PR per tool, not a weekly bucket",
+      matchManagers: ["customManagers"],
+      groupName: null,
+      semanticCommitType: "fix",
+      semanticCommitScope: "tool"
+    },
+    {
+      // ⚠️ MANUAL ON PURPOSE. `docker.io/alpine/k8s:<tag>` is kubectl's source and its tag is
+      // the CLUSTER's server minor, declared in home-ops' `terraform/variables.tf`
+      // (`k8s_version`). Nothing in this repository knows what the cluster runs, so an
+      // automatic bump here would be a guess: too new is a client one minor ahead (kubectl
+      // tolerates that either way, but the pairing is meant to be deliberate), too old hides
+      // API surface the cluster serves. Bump it in the commit that raises `k8s_version`
+      // in home-ops, and rebuild.
+      //
+      // `enabled: false` also removes it from the Dependency Dashboard — that is accepted
+      // here, unlike in home-ops (whose renovate.json5 records the opposite lesson for its
+      // own pins): the pin's real owner is a different repository, so a row here would be a
+      // reminder with no address to act on.
+      description: "kubectl (alpine/k8s tag) follows home-ops' k8s_version by hand",
+      matchPackageNames: ["docker.io/alpine/k8s"],
+      enabled: false
+    }
+  ]
+}
