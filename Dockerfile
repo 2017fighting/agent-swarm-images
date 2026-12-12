@@ -23,7 +23,7 @@
 # `metal-amd64` nodes, so a second architecture would buy two more SHAs per tool and a
 # build matrix nobody pulls. Adding arm64 means adding a `_SHA256_ARM64` per tool beside
 # the existing one and a `TARGETARCH` case, exactly as upstream's own Dockerfile.worker does.
-FROM ghcr.io/desplega-ai/agent-swarm-worker:2.18.1
+FROM ghcr.io/desplega-ai/agent-swarm-worker:2.19.1
 
 USER root
 
