@@ -82,7 +82,7 @@ RUN curl -fsSL -o /tmp/rg.tar.gz \
 
 # --- yq: mikefarah's Go yq, NOT the Python one Ubuntu ships under the same name ---
 # renovate: datasource=github-releases depName=mikefarah/yq
-ARG YQ_VERSION=4.54.3
+ARG YQ_VERSION=4.55.1
 RUN curl -fsSL -o /tmp/yq \
       "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64" \
     && install -m 0755 /tmp/yq /usr/local/bin/yq \
