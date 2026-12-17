@@ -23,15 +23,30 @@
   // home-ops compares it by name; pinning digests would make `-rN` unreadable in a diff.
   pinDigests: false,
 
+  // Auto-merge EVERY Renovate PR, major updates included (decided 2026-12-17) — the one
+  // exception is the hand-managed kubectl pin at the end, whose `enabled: false` wins over
+  // this block. GitHub-native auto-merge is unavailable here (private repo on the free plan:
+  // `allow_auto_merge` reads back false), so Renovate calls the merge itself via
+  // `automergeType: "pr"` (squash, the repo's only allowed merge method).
+  //
+  // `ignoreTests: true` because this repository has NO PR checks — the image is built only by
+  // `publish.yml` on push to `main`. Waiting for a check that never exists would park every
+  // PR forever; with it set, the PR is merged in the same run that opens it, and a build that
+  // breaks (e.g. `patches/0001` no longer matching a new upstream entrypoint) fails the
+  // publish run on `main`, not the merge.
+  platformAutomerge: false,
+  automerge: true,
+  automergeType: "pr",
+  ignoreTests: true,
+
   semanticCommits: "enabled",
 
   customManagers: [
     {
       // The six tool pins. Shape: a `# renovate: datasource=github-releases depName=<owner>/<repo>`
-      // comment, then `ARG <NAME>_VERSION=<bare version>` somewhere below it (the SHA lives on
-      // its own ARG line and is not tracked — Renovate does not compute checksums, so a version
-      // PR arrives with a STALE SHA and must fail the build on `sha256sum -c` until the new one
-      // is pasted in. That is the intended behaviour: the build refuses, it does not publish).
+      // comment, then `ARG <NAME>_VERSION=<bare version>` somewhere below it. The version is
+      // the ONLY pin: the SHA-256 ARGs and `sha256sum -c` checks were removed 2026-12-17, so a
+      // tool version PR is a one-line change that builds without a human pasting a checksum in.
       //
       // The versions are stored BARE and upstream's tags disagree about the `v` prefix
       // (`v2026.12.6`, `0.13.13`, `v2.38.2`, `16.0.0`, …), so `extractVersionTemplate` strips

@@ -13,7 +13,7 @@ operating manual. The entrypoint patch (below) is **ADR-0071**,
 ## What it is
 
     ghcr.io/desplega-ai/agent-swarm-worker:<upstream tag>     ← upstream worker-full (Renovate-tracked FROM)
-      + mise, uv + uvx, direnv, fd, rg, yq                    ← static release binaries, ARG + SHA-256
+      + mise, uv + uvx, direnv, fd, rg, yq                    ← static release binaries, version ARG only
       + kubectl                                               ← COPY --from docker.io/alpine/k8s:<cluster minor>
       + per-forge commit identity                             ← patches/0001, applied to /docker-entrypoint.sh
 
@@ -41,12 +41,19 @@ against the new base when that happens.
 
 | what moved | who notices | what you do |
 | --- | --- | --- |
-| an upstream `agent-swarm-worker` release | Renovate here (the `FROM` line) | merge the PR → this workflow publishes `v<new base>-r<N>` → bump `workerImage.tag` in home-ops |
-| a tool release | Renovate here (the `# renovate:` ARGs) | merge → **paste the new SHA-256 into the `ARG <NAME>_SHA256` line** (Renovate does not compute it, and the build fails on `sha256sum -c` until you do) → publish → bump home-ops |
+| an upstream `agent-swarm-worker` release | Renovate here (the `FROM` line) | PR auto-merges → this workflow publishes `v<new base>-r<N>` → bump `workerImage.tag` in home-ops |
+| a tool release | Renovate here (the `# renovate:` ARGs) | PR auto-merges → publish → bump home-ops |
 | the cluster's k8s minor | nobody — it is a manual pin | bump `docker.io/alpine/k8s:<tag>` here in the same commit as `k8s_version` in home-ops' `terraform/variables.tf`, then publish |
 
-A tool version PR arrives with a stale checksum by design: a wrong-version binary must
-never reach a pool, and "the build refused" is the cheapest way to say so.
+Renovate auto-merges **every** PR it opens, major updates included, via `automerge: true` +
+`automergeType: "pr"` + `ignoreTests: true` in `renovate.json5` (the repo is private on the
+free plan, so GitHub-native auto-merge is unavailable; hosted Renovate calls the merge itself
+on its own run). There is no PR CI gate — the image is built only by `publish.yml` on push to
+`main`, so a bump that breaks the build (e.g. `patches/0001` no longer applying to a new
+upstream entrypoint) is merged first and fails the publish run. Tool pins carry a version ARG
+only: the SHA-256 ARGs and checks were removed 2026-12-17 so an auto-merged version bump builds
+without a human pasting a checksum. The kubectl pin is the exception and stays `enabled: false`
+because it follows home-ops' `k8s_version` by hand.
 
 ## Publishing
 
