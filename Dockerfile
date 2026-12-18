@@ -130,6 +130,25 @@ RUN cd / && git apply --verbose /tmp/0001-per-forge-git-identity.patch \
     && ! grep -q 'export GIT_AUTHOR_EMAIL' /docker-entrypoint.sh \
     && rm /tmp/0001-per-forge-git-identity.patch
 
+# --- commit signing, one SSH key for the pod --------------------------------
+# 0002 APPLIES ON TOP OF 0001: it inserts its block after swarm_git_identity(),
+# in the context 0001 added, so the order in this file is the order to apply
+# them. It copies the key the deployment mounts at
+# /etc/agent-swarm/git-signing/ssh_signing_key to a worker-owned 0600 file
+# (ssh-keygen refuses a group/world-readable key, and a mounted Secret's mode
+# and owner cannot be set from the pod) and derives the .pub +
+# allowed_signers from it. Configured only when the key exists: with
+# commit.gpgsign=true and no usable key every `git commit` aborts instead of
+# committing unsigned. No key is baked in — the Secret is the deployment's.
+COPY patches/0002-git-commit-signing.patch /tmp/
+RUN cd / && git apply --verbose /tmp/0002-git-commit-signing.patch \
+    && bash -n /docker-entrypoint.sh \
+    && grep -q '^SWARM_SIGNING_KEY_SRC=' /docker-entrypoint.sh \
+    && grep -q 'git config --global gpg.format ssh' /docker-entrypoint.sh \
+    && grep -q 'git config --global commit.gpgsign true' /docker-entrypoint.sh \
+    && grep -q '^swarm_git_identity() {' /docker-entrypoint.sh \
+    && rm /tmp/0002-git-commit-signing.patch
+
 # HOME, WORKDIR and USER stay as the base image left them: the entrypoint runs as root
 # (it chowns /workspace, writes /etc/gitconfig and /workspace/.mcp.json), then drops to the
 # `worker` user via gosu. Nothing here changes that contract, and nothing here writes into

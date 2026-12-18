@@ -1,0 +1,53 @@
+diff --git a/docker-entrypoint.sh b/docker-entrypoint.sh
+index ba98602..53557a7 100644
+--- a/docker-entrypoint.sh
++++ b/docker-entrypoint.sh
+@@ -586,6 +586,48 @@ swarm_git_identity() {
+     echo "Git identity: $name <$email> for $*"
+ }
+ 
++# ─── Commit signing: one SSH key for the pod ────────────────────────────────
++# Commits are signed with an SSH key (gpg.format=ssh), never GPG. The private
++# key is a Secret the deployment mounts; it arrives here read-only and is
++# copied to a worker-owned 0600 file because ssh-keygen refuses a key any
++# other user can read (kubelet's Secret files are root-owned and mode 0400
++# or 0444, and ownership cannot be set on a Secret volume).
++# A missing key turns signing OFF rather than breaking commits:
++# `commit.gpgsign=true` with no readable key makes every `git commit` die
++# writing the object, so a pool that lost its mount would fail every task
++# instead of committing unsigned. The boot log says which state it got.
++# The public key and the allowed-signers file `git log --show-signature` and
++# `git verify-commit` read are derived from the private key, not shipped
++# beside it — one secret item, nothing to drift.
++# Per-forge keys, if a deployment ever needs them, belong in the forge
++# fragments above (`user.signingkey` in the fragment): git selects signing
++# key and identity from the same repository-scoped include.
++SWARM_SIGNING_KEY_SRC="${GIT_SIGNING_KEY_FILE:-/etc/agent-swarm/git-signing/ssh_signing_key}"
++SWARM_SIGNING_KEY_DST="$HOME/.ssh/agent-swarm-signing"
++if [ -s "$SWARM_SIGNING_KEY_SRC" ]; then
++    install -d -m 700 -o worker -g worker "$HOME/.ssh"
++    install -m 600 -o worker -g worker "$SWARM_SIGNING_KEY_SRC" "$SWARM_SIGNING_KEY_DST"
++    SWARM_SIGNING_PUB="$(ssh-keygen -y -f "$SWARM_SIGNING_KEY_DST" | awk '{print $1, $2}')"
++    printf '%s\n' "$SWARM_SIGNING_PUB" > "$SWARM_SIGNING_KEY_DST.pub"
++    printf '* %s\n' "$SWARM_SIGNING_PUB" > "$SWARM_SIGNING_KEY_DST.allowed_signers"
++    chown worker:worker "$SWARM_SIGNING_KEY_DST.pub" "$SWARM_SIGNING_KEY_DST.allowed_signers"
++    chmod 644 "$SWARM_SIGNING_KEY_DST.pub" "$SWARM_SIGNING_KEY_DST.allowed_signers"
++    git config --global gpg.format ssh
++    git config --global user.signingkey "$SWARM_SIGNING_KEY_DST"
++    git config --global commit.gpgsign true
++    git config --global gpg.ssh.allowedSignersFile "$SWARM_SIGNING_KEY_DST.allowed_signers"
++    echo "Git commit signing: on — ssh key $SWARM_SIGNING_KEY_DST"
++else
++    # A restarted container keeps its filesystem: drop signing config and the
++    # copied key from a boot that had one.
++    rm -f "$SWARM_SIGNING_KEY_DST" "$SWARM_SIGNING_KEY_DST.pub" "$SWARM_SIGNING_KEY_DST.allowed_signers"
++    git config --global --unset gpg.format 2>/dev/null || true
++    git config --global --unset user.signingkey 2>/dev/null || true
++    git config --global --unset commit.gpgsign 2>/dev/null || true
++    git config --global --unset gpg.ssh.allowedSignersFile 2>/dev/null || true
++    echo "Git commit signing: off (no key at $SWARM_SIGNING_KEY_SRC)"
++fi
++
+ # GitHub App worker auth: when the API mints installation tokens (GITHUB_APP_ID,
+ # GITHUB_APP_PRIVATE_KEY and GITHUB_APP_INSTALLATION_ID on the API), git and gh
+ # fetch them through swarm-github-token, which falls back to GITHUB_TOKEN. The
