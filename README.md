@@ -16,6 +16,7 @@ operating manual. The entrypoint patch (below) is **ADR-0071**,
       + mise, uv + uvx, direnv, fd, rg, yq                    ← static release binaries, version ARG only
       + kubectl                                               ← COPY --from docker.io/alpine/k8s:<cluster minor>
       + per-forge commit identity                             ← patches/0001, applied to /docker-entrypoint.sh
+      + SSH commit signing                                    ← patches/0002, applied after 0001
 
 `worker-full`, not `:slim`: the Playwright Chromium build, `agent-browser`, the build
 toolchain, glab and the postgres/redis servers are what the ux and coder pools use.
@@ -36,6 +37,29 @@ build applies it with `git apply` and then asserts the result (`bash -n`, the he
 is present, the `GIT_AUTHOR_*` export is gone), so **an upstream release that moves those
 lines fails the build instead of shipping a half-applied identity rule**. Re-derive the hunk
 against the new base when that happens.
+
+## The commit-signing patch
+
+`patches/0002-git-commit-signing.patch` applies **on top of `patches/0001`** (its insertion point
+is in the context 0001 adds, so the order in the `Dockerfile` is the order they must be applied).
+At boot it reads the pod's mounted signing key — default
+`/etc/agent-swarm/git-signing/ssh_signing_key`, overridable with
+`GIT_SIGNING_KEY_FILE` — copies it to `$HOME/.ssh/agent-swarm-signing` as a `worker`-owned
+0600 file, derives the `.pub` and an `allowed_signers` file from it, and sets
+`gpg.format=ssh`, `user.signingkey`, `commit.gpgsign=true` and
+`gpg.ssh.allowedSignersFile`. The copy exists because `ssh-keygen` refuses a key group/other
+can read, and a Kubernetes Secret volume's owner and mode cannot be made `worker`/0600 from
+the pod. If no key is present signing is deliberately left OFF (and any earlier boot's config
+and copied key are removed): `commit.gpgsign=true` without a usable key makes every `git
+commit` abort instead of committing unsigned. Per-forge signing keys, if a deployment ever
+needs them, go into the `includeIf` fragment 0001 writes (`user.signingkey` there), not the
+global config.
+
+The private key lives in a SOPS-encrypted Secret in `home-ops`
+(`apps/agent-swarm/agent-swarm-git-signing.sops.yaml`), mounted into every pool StatefulSet
+by a postRenderer patch; the matching public key must be registered as a **Signing Key** on
+the forge account (`2017fighting` on GitHub, the work account on GitLab) — a separate key
+from any authentication key.
 
 ## The two version signals
 
