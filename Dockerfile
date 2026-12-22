@@ -25,7 +25,7 @@
 # `metal-amd64` nodes, so a second architecture would buy another release asset per tool and a
 # build matrix nobody pulls. Adding arm64 means adding an arm64 asset per tool and a
 # `TARGETARCH` case, exactly as upstream's own Dockerfile.worker does.
-FROM ghcr.io/desplega-ai/agent-swarm-worker:2.21.1
+FROM ghcr.io/desplega-ai/agent-swarm-worker:2.22.0
 
 USER root
 
