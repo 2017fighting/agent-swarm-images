@@ -31,7 +31,7 @@ USER root
 
 # --- mise: the per-project toolchain runner (rust/go/java/terraform pins come from here) ---
 # renovate: datasource=github-releases depName=jdx/mise
-ARG MISE_VERSION=2027.1.0
+ARG MISE_VERSION=2027.1.1
 RUN curl -fsSL -o /tmp/mise \
       "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-x64-musl" \
     && install -m 0755 /tmp/mise /usr/local/bin/mise \
